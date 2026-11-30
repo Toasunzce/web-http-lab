@@ -1,34 +1,46 @@
-from fastapi import HTTPException
-from fastapi import FastAPI, Response
-from fastapi.testclient import TestClient
-from pydantic import BaseModel, Field
 import os
-import psycopg
-from psycopg.rows import dict_row
 
-app = FastAPI(title="Notes API", version="0.1.0")
+import psycopg
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException
+from psycopg.rows import dict_row
+from pydantic import BaseModel, Field
+
+# Читаем .env из корня проекта (на уровень выше src/)
+load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
 
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "postgresql://postgres:postgres@localhost:5432/notes_db",
 )
 
+app = FastAPI(title="Notes API", version="0.1.0")
+
+
 def get_conn():
-    return psycopg.connect(DATABASE_URL)
-
-
-@app.get('/health')
-def health():
-    return {"status": "ok"}
-
-@app.get('/hello')
-def hello():
-    return {"message": "Hello from Notes API"}
+    # dict_row: строки приходят как словари, а не кортежи, поэтому JSON получается с именами полей
+    return psycopg.connect(DATABASE_URL, row_factory=dict_row)
 
 
 class NoteCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=80)
     content: str = Field(..., min_length=1, max_length=500)
+
+
+@app.get("/health")
+def health():
+    # Заодно проверяет, что локальный Postgres доступен
+    try:
+        with get_conn() as conn:
+            conn.execute("SELECT 1;")
+    except psycopg.OperationalError as e:
+        raise HTTPException(status_code=503, detail=f"Database unavailable: {e}")
+    return {"status": "ok"}
+
+
+@app.get("/hello")
+def hello():
+    return {"message": "Hello from Notes API"}
 
 
 @app.get("/notes")
