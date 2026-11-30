@@ -2,8 +2,19 @@ from fastapi import HTTPException
 from fastapi import FastAPI, Response
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
+import os
+import psycopg
+from psycopg.rows import dict_row
 
 app = FastAPI(title="Notes API", version="0.1.0")
+
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "postgresql://postgres:postgres@localhost:5432/notes_db",
+)
+
+def get_conn():
+    return psycopg.connect(DATABASE_URL)
 
 
 @app.get('/health')
@@ -20,34 +31,40 @@ class NoteCreate(BaseModel):
     content: str = Field(..., min_length=1, max_length=500)
 
 
-notes: list[dict] = []
-next_id: int = 1
-
-
 @app.get("/notes")
 def get_notes():
-    return notes
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id, title, content FROM notes ORDER BY id;")
+            return cur.fetchall()
 
 
 @app.post("/notes", status_code=201)
 def post_notes(note: NoteCreate):
-    global next_id
-
-    new_note = {
-        "id": next_id,
-        **note.model_dump(),
-    }
-
-    notes.append(new_note)
-    next_id += 1
-
-    return new_note
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO notes (title, content)
+                VALUES (%s, %s)
+                RETURNING id, title, content;
+                """,
+                (note.title, note.content),
+            )
+            return cur.fetchone()
 
 
 @app.get("/notes/{note_id}")
 def get_note(note_id: int):
-    for note in notes:
-        if note["id"] == note_id:
-            return note
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, title, content FROM notes WHERE id = %s;",
+                (note_id,),
+            )
+            note = cur.fetchone()
 
-    raise HTTPException(status_code=404, detail="Note not found")
+    if note is None:
+        raise HTTPException(status_code=404, detail="Note not found")
+
+    return note
